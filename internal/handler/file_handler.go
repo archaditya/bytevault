@@ -384,6 +384,7 @@ func (h *FileHandler) GetPublicMetadata(c echo.Context) error {
 	data := map[string]interface{}{
 		"id":            fileMeta.ID,
 		"filename":      fileMeta.Filename,
+		"description":   fileMeta.Description,
 		"file_size":     fileMeta.FileSize,
 		"content_type":  fileMeta.ContentType,
 		"created_at":    fileMeta.CreatedAt,
@@ -589,6 +590,25 @@ func (h *FileHandler) Rename(c echo.Context) error {
 	}
 
 	return SendSuccess(c, http.StatusOK, map[string]string{"message": "File renamed successfully"}, nil)
+}
+
+// PATCH /api/v1/files/:id/description
+func (h *FileHandler) UpdateDescription(c echo.Context) error {
+	fileID := c.Param("id")
+	userID := c.Get("user_id").(string)
+
+	var req struct {
+		Description string `json:"description"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return SendError(c, http.StatusBadRequest, "Invalid request body")
+	}
+
+	if err := h.service.UpdateDescription(c.Request().Context(), fileID, userID, req.Description); err != nil {
+		return SendError(c, http.StatusBadRequest, err.Error())
+	}
+
+	return SendSuccess(c, http.StatusOK, map[string]string{"message": "File description updated"}, nil)
 }
 
 func (h *FileHandler) Delete(c echo.Context) error {
