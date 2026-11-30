@@ -395,13 +395,17 @@ func (h *FileHandler) GetPublicMetadata(c echo.Context) error {
 		"status":        fileMeta.Status,
 	}
 
-	if fileMeta.FolderID != nil && *fileMeta.FolderID != "" {
+	if c.QueryParam("lite") != "true" && fileMeta.FolderID != nil && *fileMeta.FolderID != "" {
 		if h.folderService != nil {
 			if folder, _, _, _, err := h.folderService.GetPublicFolderContents(c.Request().Context(), *fileMeta.FolderID); err == nil && folder != nil {
 				data["folder_id"] = folder.ID
 				data["folder_name"] = folder.Name
 			}
 		}
+	}
+
+	if fileMeta.IsPublic {
+		c.Response().Header().Set("Cache-Control", "public, max-age=60, stale-while-revalidate=300")
 	}
 
 	return SendSuccess(c, http.StatusOK, data, nil)
