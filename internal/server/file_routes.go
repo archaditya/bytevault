@@ -43,6 +43,7 @@ func (s *Server) registerFileRoutes(g *echo.Group, fh *handler.FileHandler, auth
 		filesGroup.PATCH("/:id/share", fh.ToggleShare, restrictCheck)
 		filesGroup.PUT("/:id/move", fh.Move)
 		filesGroup.PUT("/:id/rename", fh.Rename)
+		filesGroup.PATCH("/:id/description", fh.UpdateDescription, restrictCheck)
 		filesGroup.DELETE("/:id", fh.Delete)
 	}
 }

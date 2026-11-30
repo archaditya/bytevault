@@ -826,6 +826,23 @@ func (s *FileService) RenameFile(ctx context.Context, fileID, userID, newFilenam
 	return s.repo.RenameFile(ctx, fileID, newFilename)
 }
 
+func (s *FileService) UpdateDescription(ctx context.Context, fileID, userID, description string) error {
+	file, err := s.repo.FindByID(ctx, fileID)
+	if err != nil {
+		return err
+	}
+	if file == nil || file.UserID != userID {
+		return fmt.Errorf("file not found or unauthorized")
+	}
+
+	desc := strings.TrimSpace(description)
+	if len([]rune(desc)) > 300 {
+		return fmt.Errorf("description must be 300 characters or fewer")
+	}
+
+	return s.repo.UpdateDescription(ctx, fileID, desc)
+}
+
 func (s *FileService) Delete(ctx context.Context, fileID, userID string) error {
 	file, err := s.repo.FindByID(ctx, fileID)
 	if err != nil {

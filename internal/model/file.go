@@ -8,6 +8,7 @@ type File struct {
 	ID              string     `json:"id"`
 	UserID          string     `json:"user_id"`
 	Filename        string     `json:"filename"`
+	Description     *string    `json:"description,omitempty"`
 	StorageProvider string     `json:"storage_provider"` // local, cloudinary, r2
 	Bucket          *string    `json:"bucket,omitempty"` // Nullable for providers without buckets
 	StorageKey      string     `json:"storage_key"`      // e.g., user/123/docs/resume.pdf

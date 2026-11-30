@@ -102,7 +102,7 @@ func (r *FileRepository) UpdateUploadMetrics(ctx context.Context, fileID string,
 
 func (r *FileRepository) FindByID(ctx context.Context, id string) (*model.File, error) {
 	query := `
-		SELECT id, user_id, filename, storage_provider, bucket, storage_key, thumbnail_key, file_size, content_type, is_public, status, folder_id, created_at, updated_at, downloads, tags, COALESCE(nsfw_score, 0), COALESCE(chunk_count, 1), COALESCE(upload_duration_ms, 0), COALESCE(transfer_speed_bps, 0)
+		SELECT id, user_id, filename, description, storage_provider, bucket, storage_key, thumbnail_key, file_size, content_type, is_public, status, folder_id, created_at, updated_at, downloads, tags, COALESCE(nsfw_score, 0), COALESCE(chunk_count, 1), COALESCE(upload_duration_ms, 0), COALESCE(transfer_speed_bps, 0)
 		FROM files
 		WHERE id = $1 AND deleted_at IS NULL
 	`
@@ -111,6 +111,7 @@ func (r *FileRepository) FindByID(ctx context.Context, id string) (*model.File, 
 		&file.ID,
 		&file.UserID,
 		&file.Filename,
+		&file.Description,
 		&file.StorageProvider,
 		&file.Bucket,
 		&file.StorageKey,
@@ -304,6 +305,16 @@ func (r *FileRepository) MoveFile(ctx context.Context, id string, folderID *stri
 func (r *FileRepository) RenameFile(ctx context.Context, id string, filename string) error {
 	query := `UPDATE files SET filename = $1, updated_at = NOW() WHERE id = $2`
 	_, err := r.db.Exec(ctx, query, filename, id)
+	return err
+}
+
+func (r *FileRepository) UpdateDescription(ctx context.Context, id string, description string) error {
+	var descPtr *string
+	if trimmed := strings.TrimSpace(description); trimmed != "" {
+		descPtr = &trimmed
+	}
+	query := `UPDATE files SET description = $1, updated_at = NOW() WHERE id = $2`
+	_, err := r.db.Exec(ctx, query, descPtr, id)
 	return err
 }
 
