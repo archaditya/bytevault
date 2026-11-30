@@ -52,13 +52,13 @@ func (r *EphemeralShareRepository) Create(ctx context.Context, share *model.Ephe
 
 func (r *EphemeralShareRepository) FindByToken(ctx context.Context, token string) (*model.EphemeralShare, error) {
 	query := `
-		SELECT id, token, storage_key, upload_id, filename, file_size, content_type, status, max_downloads, download_count, ip_address, user_agent, password_hash, expires_at, is_live, created_at, burned_at
+		SELECT id, token, storage_key, upload_id, filename, description, file_size, content_type, status, max_downloads, download_count, ip_address, user_agent, password_hash, expires_at, is_live, created_at, burned_at
 		FROM ephemeral_shares
 		WHERE token = $1
 	`
 	var s model.EphemeralShare
 	err := r.db.QueryRow(ctx, query, token).Scan(
-		&s.ID, &s.Token, &s.StorageKey, &s.UploadID, &s.Filename, &s.FileSize, &s.ContentType, &s.Status,
+		&s.ID, &s.Token, &s.StorageKey, &s.UploadID, &s.Filename, &s.Description, &s.FileSize, &s.ContentType, &s.Status,
 		&s.MaxDownloads, &s.DownloadCount, &s.IPAddress, &s.UserAgent, &s.PasswordHash,
 		&s.ExpiresAt, &s.IsLive, &s.CreatedAt, &s.BurnedAt,
 	)
@@ -97,6 +97,12 @@ func (r *EphemeralShareRepository) MarkBurned(ctx context.Context, id string) er
 func (r *EphemeralShareRepository) UpdateStatus(ctx context.Context, token string, status string) error {
 	query := `UPDATE ephemeral_shares SET status = $1 WHERE token = $2`
 	_, err := r.db.Exec(ctx, query, status, token)
+	return err
+}
+
+func (r *EphemeralShareRepository) UpdateDescription(ctx context.Context, token string, description *string) error {
+	query := `UPDATE ephemeral_shares SET description = $1 WHERE token = $2`
+	_, err := r.db.Exec(ctx, query, description, token)
 	return err
 }
 

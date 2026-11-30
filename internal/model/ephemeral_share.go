@@ -47,6 +47,7 @@ type EphemeralShare struct {
 	StorageKey    string     `json:"-"`
 	UploadID      *string    `json:"upload_id,omitempty"`
 	Filename      string     `json:"filename"`
+	Description   *string    `json:"description,omitempty"`
 	FileSize      int64      `json:"file_size"`
 	ContentType   string     `json:"content_type"`
 	Status        string     `json:"status"` // Uses EphemeralState constants
@@ -70,6 +71,7 @@ type EphemeralShare struct {
 type EphemeralMetadataDTO struct {
 	Token         string    `json:"token"`
 	Filename      string    `json:"filename"`
+	Description   *string   `json:"description,omitempty"`
 	FileSize      int64     `json:"file_size"`
 	ContentType   string    `json:"content_type"`
 	Status        string    `json:"status"`
@@ -92,6 +94,7 @@ func (s *EphemeralShare) ToMetadataDTO() *EphemeralMetadataDTO {
 	return &EphemeralMetadataDTO{
 		Token:         s.Token,
 		Filename:      s.Filename,
+		Description:   s.Description,
 		FileSize:      s.FileSize,
 		ContentType:   s.ContentType,
 		Status:        s.Status,

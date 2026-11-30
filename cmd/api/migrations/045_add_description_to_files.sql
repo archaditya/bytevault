@@ -1,1 +1,2 @@
 ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE ephemeral_shares ADD COLUMN IF NOT EXISTS description TEXT;
