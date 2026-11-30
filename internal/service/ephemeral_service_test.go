@@ -148,6 +148,12 @@ func (m *mockEphemeralStore) UpdateStatus(ctx context.Context, token string, sta
 	}
 	return nil
 }
+func (m *mockEphemeralStore) UpdateDescription(ctx context.Context, token string, description *string) error {
+	if m.share != nil {
+		m.share.Description = description
+	}
+	return nil
+}
 func (m *mockEphemeralStore) DeleteByToken(ctx context.Context, token string) error {
 	return nil
 }

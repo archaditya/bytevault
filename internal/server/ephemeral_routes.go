@@ -15,6 +15,7 @@ func (s *Server) registerEphemeralRoutes(v1 *echo.Group, protected *echo.Group, 
 	ephemeral.POST("/complete-multipart/:token", eh.CompleteMultipartSession)
 	ephemeral.POST("/abort-multipart/:token", eh.AbortMultipartSession)
 	ephemeral.POST("/progress/:token", eh.UpdateProgress)
+	ephemeral.PATCH("/description/:token", eh.UpdateDescription)
 	ephemeral.GET("/metadata/:token", eh.GetMetadata)
 	ephemeral.POST("/download/:token", eh.Download)
 

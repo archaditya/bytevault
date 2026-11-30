@@ -27,6 +27,7 @@ type EphemeralShareStore interface {
 	Create(ctx context.Context, share *model.EphemeralShare) error
 	FindByToken(ctx context.Context, token string) (*model.EphemeralShare, error)
 	UpdateStatus(ctx context.Context, token string, status string) error
+	UpdateDescription(ctx context.Context, token string, description *string) error
 	DeleteByToken(ctx context.Context, token string) error
 	IncrementDownloadAndCheckBurn(ctx context.Context, id string) (int, bool, error)
 	MarkBurned(ctx context.Context, id string) error
@@ -433,6 +434,27 @@ func (s *EphemeralService) GetMetadata(ctx context.Context, token string) (*mode
 		}
 	}
 	return share, nil
+}
+
+func (s *EphemeralService) UpdateDescription(ctx context.Context, token string, description string) error {
+	share, err := s.repo.FindByToken(ctx, token)
+	if err != nil {
+		return err
+	}
+	if share.Status == string(model.EphemeralStateBurned) || time.Now().After(share.ExpiresAt) {
+		return repository.ErrEphemeralNotFound
+	}
+
+	desc := strings.TrimSpace(description)
+	if len([]rune(desc)) > 300 {
+		return fmt.Errorf("description must be 300 characters or fewer")
+	}
+
+	var descPtr *string
+	if desc != "" {
+		descPtr = &desc
+	}
+	return s.repo.UpdateDescription(ctx, token, descPtr)
 }
 
 func (s *EphemeralService) RequestDownload(ctx context.Context, token string, password *string) (string, error) {

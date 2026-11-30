@@ -222,7 +222,25 @@ func (h *EphemeralHandler) GetMetadata(c echo.Context) error {
 	if err != nil {
 		return SendError(c, http.StatusNotFound, err.Error())
 	}
+	if share.Status == string(model.EphemeralStateActive) {
+		c.Response().Header().Set("Cache-Control", "public, max-age=30, stale-while-revalidate=120")
+	}
 	return SendSuccess(c, http.StatusOK, map[string]any{"share": share.ToMetadataDTO()}, nil)
+}
+
+// PATCH /api/v1/ephemeral/description/:token
+func (h *EphemeralHandler) UpdateDescription(c echo.Context) error {
+	token := c.Param("token")
+	var req struct {
+		Description string `json:"description"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return SendError(c, http.StatusBadRequest, "invalid request body")
+	}
+	if err := h.service.UpdateDescription(c.Request().Context(), token, req.Description); err != nil {
+		return SendError(c, http.StatusBadRequest, err.Error())
+	}
+	return SendSuccess(c, http.StatusOK, map[string]any{"message": "Description updated"}, nil)
 }
 
 // POST /api/v1/ephemeral/download/:token
