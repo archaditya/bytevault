@@ -147,6 +147,10 @@ func (w *MediaWorker) ProcessFile(ctx context.Context, fileID string) error {
 		err = nil
 	}
 
+	if err != nil {
+		logger.Log.Warn().Err(err).Str("file_id", file.ID).Str("content_type", contentType).
+			Msg("Thumbnail generation failed; original file remains available")
+	}
 	if err == nil && len(thumbnailBytes) > 0 {
 		thumbnailKey := fmt.Sprintf("user/%s/thumbnails/%s.jpg", file.UserID, file.ID)
 		_, uploadErr := w.storage.Upload(ctx, thumbnailKey, bytes.NewReader(thumbnailBytes), int64(len(thumbnailBytes)), "image/jpeg")
@@ -206,8 +210,8 @@ func (w *MediaWorker) scanAndModerateNSFW(ctx context.Context, file *model.File)
 	// Store NSFW score regardless of outcome (for audit trail)
 	_ = w.fileRepo.UpdateNSFWScore(ctx, file.ID, result.Score)
 
-	const blockThreshold = 0.85  // High confidence → auto-block
-	const flagThreshold = 0.55   // Medium confidence → flag for admin review
+	const blockThreshold = 0.85 // High confidence → auto-block
+	const flagThreshold = 0.55  // Medium confidence → flag for admin review
 
 	// --- HIGH CONFIDENCE NSFW: Auto-block ---
 	if result.Score >= blockThreshold {
@@ -563,25 +567,28 @@ func (w *MediaWorker) processPDF(ctx context.Context, file *model.File) ([]byte,
 	}
 	defer stream.Close()
 
-	tmpDir := os.TempDir()
-	tmpInput := filepath.Join(tmpDir, fmt.Sprintf("pdf_in_%s.pdf", file.ID))
-	tmpOutPrefix := filepath.Join(tmpDir, fmt.Sprintf("pdf_out_%s", file.ID))
+	tmpDir, err := os.MkdirTemp("", "bytevault-pdf-")
+	if err != nil {
+		return nil, fmt.Errorf("create PDF working directory: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	tmpInput := filepath.Join(tmpDir, "input.pdf")
+	tmpOutPrefix := filepath.Join(tmpDir, "preview")
 
 	outFile, err := os.Create(tmpInput)
 	if err != nil {
 		return nil, err
 	}
-	// For large video files (>30MB), cap download to first 25MB to extract poster frame
-	// Fast-start MP4/MOV headers and initial keyframes reside in first 5-15MB.
-	var reader io.Reader = stream
-	if file.FileSize > 30*1024*1024 {
-		reader = io.LimitReader(stream, 25*1024*1024)
+	// PDF cross-reference tables and trailers can be at the end of the file.
+	// Unlike fast-start video, a truncated prefix is not a complete PDF input.
+	_, copyErr := io.Copy(outFile, stream)
+	closeErr := outFile.Close()
+	if copyErr != nil {
+		return nil, fmt.Errorf("copy PDF input: %w", copyErr)
 	}
-	_, _ = io.Copy(outFile, reader)
-	_ = outFile.Close()
-
-	defer os.Remove(tmpInput)
-	defer os.Remove(tmpOutPrefix + "-1.jpg")
+	if closeErr != nil {
+		return nil, fmt.Errorf("close PDF input: %w", closeErr)
+	}
 
 	// Bounded execution: max 15 seconds
 	timeoutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -590,6 +597,7 @@ func (w *MediaWorker) processPDF(ctx context.Context, file *model.File) ([]byte,
 	// -scale-to 1024 caps rendering dimensions to guard against memory exhaustion (decompression bombs)
 	cmd := exec.CommandContext(timeoutCtx, pdftoppmPath,
 		"-jpeg",
+		"-singlefile",
 		"-scale-to", "1024",
 		"-r", "150",
 		"-f", "1",
@@ -603,9 +611,16 @@ func (w *MediaWorker) processPDF(ctx context.Context, file *model.File) ([]byte,
 		return generateDocumentPoster(".pdf"), nil
 	}
 
-	renderedFile := tmpOutPrefix + "-1.jpg"
+	// -singlefile avoids page-number suffixes, including zero-padded numbers
+	// emitted for PDFs with many pages.
+	renderedFile := tmpOutPrefix + ".jpg"
 	data, err := os.ReadFile(renderedFile)
 	if err != nil || len(data) == 0 {
+		logger.Log.Warn().Err(err).Str("file_id", file.ID).Msg("PDF renderer produced no readable thumbnail. Using fallback poster.")
+		return generateDocumentPoster(".pdf"), nil
+	}
+	if _, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil {
+		logger.Log.Warn().Err(err).Str("file_id", file.ID).Msg("PDF renderer produced an invalid JPEG. Using fallback poster.")
 		return generateDocumentPoster(".pdf"), nil
 	}
 	return data, nil
@@ -723,12 +738,18 @@ func generateDocumentPoster(ext string) []byte {
 		}
 	}
 
+	// JPEG has no alpha channel. Blend the card into the opaque background
+	// instead of storing non-premultiplied white with a low RGBA alpha value.
+	cardColor := colorRGBA(
+		uint8((uint16(bgR)*215+255*40)/255),
+		uint8((uint16(bgG)*215+255*40)/255),
+		uint8((uint16(bgB)*215+255*40)/255), 255)
 	// Draw a centered lighter rectangle as a "document card" effect (80x100 centered)
 	cardLeft, cardTop := 110, 80
 	cardRight, cardBottom := 190, 220
 	for y := cardTop; y < cardBottom; y++ {
 		for x := cardLeft; x < cardRight; x++ {
-			img.SetRGBA(x, y, colorRGBA(255, 255, 255, 40))
+			img.SetRGBA(x, y, cardColor)
 		}
 	}
 
@@ -813,7 +834,7 @@ func drawExtLabel(img *image.RGBA, label string, imgW, imgH int) {
 							px := ox + col*scale + dx
 							py := startY + row*scale + dy
 							if px >= 0 && px < imgW && py >= 0 && py < imgH {
-								img.SetRGBA(px, py, colorRGBA(255, 255, 255, 220))
+								img.SetRGBA(px, py, colorRGBA(255, 255, 255, 255))
 							}
 						}
 					}

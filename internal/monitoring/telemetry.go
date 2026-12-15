@@ -1,6 +1,7 @@
 package monitoring
 
 import (
+	"math"
 	"runtime"
 	"sort"
 	"strings"
@@ -27,6 +28,13 @@ type RouteStat struct {
 	TotalDurationMs float64 `json:"total_duration_ms"`
 }
 
+type latencySample struct {
+	at     time.Time
+	ms     float64
+	route  string
+	status int
+}
+
 type TelemetryTracker struct {
 	mu           sync.RWMutex
 	startTime    time.Time
@@ -34,10 +42,11 @@ type TelemetryTracker struct {
 	success2xx   uint64
 	clientErr4xx uint64
 	serverErr5xx uint64
-	durations    []float64
+	durations    []latencySample
 	durIndex     int
 	routes       map[string]*RouteStat
 	windowSlots  [WindowSeconds]SecondBucket
+	now          func() time.Time
 }
 
 var GlobalTelemetry = NewTelemetryTracker()
@@ -45,8 +54,9 @@ var GlobalTelemetry = NewTelemetryTracker()
 func NewTelemetryTracker() *TelemetryTracker {
 	return &TelemetryTracker{
 		startTime: time.Now().UTC(),
-		durations: make([]float64, 0, maxSampleWindow),
+		durations: make([]latencySample, 0, maxSampleWindow),
 		routes:    make(map[string]*RouteStat),
+		now:       time.Now,
 	}
 }
 
@@ -62,7 +72,8 @@ func (t *TelemetryTracker) Record(route string, status int, d time.Duration) {
 		atomic.AddUint64(&t.serverErr5xx, 1)
 	}
 
-	nowSec := time.Now().Unix()
+	now := t.now()
+	nowSec := now.Unix()
 	slotIdx := nowSec % WindowSeconds
 
 	t.mu.Lock()
@@ -84,10 +95,14 @@ func (t *TelemetryTracker) Record(route string, status int, d time.Duration) {
 	}
 
 	// Rolling circular buffer
+	if route == "" {
+		route = "unknown"
+	}
+	sample := latencySample{at: now, ms: ms, route: route, status: status}
 	if len(t.durations) < maxSampleWindow {
-		t.durations = append(t.durations, ms)
+		t.durations = append(t.durations, sample)
 	} else {
-		t.durations[t.durIndex] = ms
+		t.durations[t.durIndex] = sample
 		t.durIndex = (t.durIndex + 1) % maxSampleWindow
 	}
 
@@ -125,11 +140,13 @@ func isRouteError(route string, status int) bool {
 }
 
 type LatencyPercentiles struct {
-	P50 float64 `json:"p50_ms"`
-	P95 float64 `json:"p95_ms"`
-	P99 float64 `json:"p99_ms"`
-	Avg float64 `json:"avg_ms"`
-	Max float64 `json:"max_ms"`
+	SampleCount   int     `json:"sample_count"`
+	WindowSeconds int     `json:"window_seconds"`
+	P50           float64 `json:"p50_ms"`
+	P95           float64 `json:"p95_ms"`
+	P99           float64 `json:"p99_ms"`
+	Avg           float64 `json:"avg_ms"`
+	Max           float64 `json:"max_ms"`
 }
 
 type DBPoolStats struct {
@@ -151,28 +168,51 @@ type RouteSummary struct {
 	Count  uint64  `json:"count"`
 	Errors uint64  `json:"errors"`
 	AvgMs  float64 `json:"avg_ms"`
+	MaxMs  float64 `json:"max_ms"`
 }
 
 type TelemetrySnapshot struct {
-	UptimeSeconds uint64             `json:"uptime_seconds"`
-	TotalRequests uint64             `json:"total_requests"`
-	WindowRequests uint64            `json:"window_requests"`
-	Success2xx    uint64             `json:"success_2xx"`
-	ClientErr4xx  uint64             `json:"client_err_4xx"`
-	ServerErr5xx  uint64             `json:"server_err_5xx"`
-	ErrorRatePct  float64            `json:"error_rate_pct"`
-	CurrentRPS    float64            `json:"current_rps"`
-	QueueDepths   map[string]int64   `json:"queue_depths,omitempty"`
-	Latency       LatencyPercentiles `json:"latency"`
-	Resources     SystemResources    `json:"resources"`
-	Database      DBPoolStats        `json:"database"`
-	TopRoutes     []RouteSummary     `json:"top_routes"`
+	UptimeSeconds  uint64             `json:"uptime_seconds"`
+	TotalRequests  uint64             `json:"total_requests"`
+	WindowRequests uint64             `json:"window_requests"`
+	Success2xx     uint64             `json:"success_2xx"`
+	ClientErr4xx   uint64             `json:"client_err_4xx"`
+	ServerErr5xx   uint64             `json:"server_err_5xx"`
+	ErrorRatePct   float64            `json:"error_rate_pct"`
+	CurrentRPS     float64            `json:"current_rps"`
+	QueueDepths    map[string]int64   `json:"queue_depths,omitempty"`
+	Latency        LatencyPercentiles `json:"latency"`
+	Resources      SystemResources    `json:"resources"`
+	Database       DBPoolStats        `json:"database"`
+	TopRoutes      []RouteSummary     `json:"top_routes"`
+	SlowRoutes     []RouteSummary     `json:"slow_routes"`
 }
 
 func (t *TelemetryTracker) GetSnapshot(dbPool *pgxpool.Pool, queueDepths ...map[string]int64) TelemetrySnapshot {
+	now := t.now()
 	t.mu.RLock()
-	durCopy := make([]float64, len(t.durations))
-	copy(durCopy, t.durations)
+	durCopy := make([]float64, 0, len(t.durations))
+	slowByRoute := make(map[string]*RouteSummary)
+	for _, sample := range t.durations {
+		age := now.Sub(sample.at)
+		if age < 0 || age >= WindowSeconds*time.Second {
+			continue
+		}
+		durCopy = append(durCopy, sample.ms)
+		route := slowByRoute[sample.route]
+		if route == nil {
+			route = &RouteSummary{Route: sample.route}
+			slowByRoute[sample.route] = route
+		}
+		route.Count++
+		route.AvgMs += sample.ms
+		if sample.ms > route.MaxMs {
+			route.MaxMs = sample.ms
+		}
+		if isRouteError(sample.route, sample.status) {
+			route.Errors++
+		}
+	}
 
 	routesCopy := make([]RouteSummary, 0, len(t.routes))
 	for r, s := range t.routes {
@@ -188,19 +228,19 @@ func (t *TelemetryTracker) GetSnapshot(dbPool *pgxpool.Pool, queueDepths ...map[
 		})
 	}
 
-	nowSec := time.Now().Unix()
+	nowSec := now.Unix()
 	var windowTotal uint64
 	var window5xx uint64
 	for i := 0; i < WindowSeconds; i++ {
 		b := t.windowSlots[i]
-		if b.Timestamp > 0 && (nowSec-b.Timestamp) < WindowSeconds {
+		if b.Timestamp > 0 && nowSec >= b.Timestamp && (nowSec-b.Timestamp) < WindowSeconds {
 			windowTotal += b.Total
 			window5xx += b.Errors5xx
 		}
 	}
 	t.mu.RUnlock()
 
-	uptime := uint64(time.Since(t.startTime).Seconds())
+	uptime := uint64(now.Sub(t.startTime).Seconds())
 	if uptime == 0 {
 		uptime = 1
 	}
@@ -216,12 +256,10 @@ func (t *TelemetryTracker) GetSnapshot(dbPool *pgxpool.Pool, queueDepths ...map[
 		rps = float64(windowTotal) / float64(uptime)
 	}
 
-	// Rolling error rate with fallback to lifetime total
+	// An idle recent window has no current errors; old failures must not linger.
 	errRate := 0.0
 	if windowTotal > 0 {
 		errRate = (float64(window5xx) / float64(windowTotal)) * 100.0
-	} else if total > 0 {
-		errRate = (float64(s5xx) / float64(total)) * 100.0
 	}
 
 	var qDepths map[string]int64
@@ -230,17 +268,13 @@ func (t *TelemetryTracker) GetSnapshot(dbPool *pgxpool.Pool, queueDepths ...map[
 	}
 
 	// Calculate latency percentiles
-	var lat LatencyPercentiles
+	lat := LatencyPercentiles{SampleCount: len(durCopy), WindowSeconds: WindowSeconds}
 	if len(durCopy) > 0 {
 		sort.Float64s(durCopy)
 		n := len(durCopy)
-		lat.P50 = durCopy[int(float64(n)*0.50)]
-		lat.P95 = durCopy[int(float64(n)*0.95)]
-		p99Idx := int(float64(n) * 0.99)
-		if p99Idx >= n {
-			p99Idx = n - 1
-		}
-		lat.P99 = durCopy[p99Idx]
+		lat.P50 = durCopy[int(math.Ceil(float64(n)*0.50))-1]
+		lat.P95 = durCopy[int(math.Ceil(float64(n)*0.95))-1]
+		lat.P99 = durCopy[int(math.Ceil(float64(n)*0.99))-1]
 		lat.Max = durCopy[n-1]
 
 		sum := 0.0
@@ -279,20 +313,30 @@ func (t *TelemetryTracker) GetSnapshot(dbPool *pgxpool.Pool, queueDepths ...map[
 	if len(routesCopy) > 10 {
 		routesCopy = routesCopy[:10]
 	}
+	slowRoutes := make([]RouteSummary, 0, len(slowByRoute))
+	for _, route := range slowByRoute {
+		route.AvgMs /= float64(route.Count)
+		slowRoutes = append(slowRoutes, *route)
+	}
+	sort.Slice(slowRoutes, func(i, j int) bool { return slowRoutes[i].MaxMs > slowRoutes[j].MaxMs })
+	if len(slowRoutes) > 5 {
+		slowRoutes = slowRoutes[:5]
+	}
 
 	return TelemetrySnapshot{
-		UptimeSeconds: uptime,
-		TotalRequests: total,
+		UptimeSeconds:  uptime,
+		TotalRequests:  total,
 		WindowRequests: windowTotal,
-		Success2xx:    s2xx,
-		ClientErr4xx:  s4xx,
-		ServerErr5xx:  s5xx,
-		ErrorRatePct:  errRate,
-		CurrentRPS:    rps,
-		QueueDepths:   qDepths,
-		Latency:       lat,
-		Resources:     res,
-		Database:      dbStats,
-		TopRoutes:     routesCopy,
+		Success2xx:     s2xx,
+		ClientErr4xx:   s4xx,
+		ServerErr5xx:   s5xx,
+		ErrorRatePct:   errRate,
+		CurrentRPS:     rps,
+		QueueDepths:    qDepths,
+		Latency:        lat,
+		Resources:      res,
+		Database:       dbStats,
+		TopRoutes:      routesCopy,
+		SlowRoutes:     slowRoutes,
 	}
 }

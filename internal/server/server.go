@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
@@ -91,6 +92,7 @@ func New(cfg *config.Config, db *pgxpool.Pool) *Server {
 				Str("request_id", c.Response().Header().Get(echo.HeaderXRequestID)).
 				Str("user_agent", c.Request().UserAgent()).
 				Str("route", c.Path()).
+				Bool("slow_request", v.Latency >= 400*time.Millisecond).
 				Str("latency", v.Latency.String()).
 				Msg("request")
 			return nil
