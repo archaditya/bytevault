@@ -89,9 +89,12 @@ type NotificationConfig struct {
 }
 
 type ServerConfig struct {
-	Port string `koanf:"port"`
-	AllowedOrigins string `koanf:"allowedorigins"`
-	EphemeralMaxFileSizeBytes int64 `koanf:"ephemeralmaxfilesizebytes"`
+	FrontendProxySecret       string `koanf:"frontendproxysecret"`
+	TrustedProxyCIDRs         string `koanf:"trustedproxycidrs"`
+	ClientIPHeader            string `koanf:"clientipheader"`
+	Port                      string `koanf:"port"`
+	AllowedOrigins            string `koanf:"allowedorigins"`
+	EphemeralMaxFileSizeBytes int64  `koanf:"ephemeralmaxfilesizebytes"`
 }
 
 type DatabaseConfig struct {

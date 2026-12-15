@@ -3,7 +3,6 @@ package middleware_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -169,12 +168,9 @@ func TestAuthMiddleware_MFATokenRejectedOnProtectedEndpoint(t *testing.T) {
 }
 
 func TestIPExtractor_CFConnectingIPPriority(t *testing.T) {
-	// Replicate the exact server IPExtractor configured in server.go
-	ipExtractor := func(req *http.Request) string {
-		if cfIP := req.Header.Get("CF-Connecting-IP"); cfIP != "" {
-			return strings.TrimSpace(cfIP)
-		}
-		return echo.ExtractIPDirect()(req)
+	ipExtractor, err := middleware.NewClientIPExtractor("127.0.0.1/32", "CF-Connecting-IP")
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	// 1. Spoofed X-Forwarded-For alongside trusted CF-Connecting-IP

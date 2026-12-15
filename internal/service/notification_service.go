@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"html"
 	"math/big"
@@ -547,8 +548,14 @@ func (s *NotificationService) NotifyAdmins(ctx context.Context, notifType, title
 		return nil
 	}
 
-	adminIDs, _ := s.userRepo.FindUserIDsByRole(ctx, "admin")
-	superAdminIDs, _ := s.userRepo.FindUserIDsByRole(ctx, "super_admin")
+	adminIDs, err := s.userRepo.FindUserIDsByRole(ctx, "admin")
+	if err != nil {
+		return fmt.Errorf("find admin notification recipients: %w", err)
+	}
+	superAdminIDs, err := s.userRepo.FindUserIDsByRole(ctx, "super_admin")
+	if err != nil {
+		return fmt.Errorf("find super admin notification recipients: %w", err)
+	}
 	allIDs := append(adminIDs, superAdminIDs...)
 
 	uniqueIDs := make(map[string]struct{})
@@ -558,6 +565,7 @@ func (s *NotificationService) NotifyAdmins(ctx context.Context, notifType, title
 		}
 	}
 
+	var deliveryErrors []error
 	for id := range uniqueIDs {
 		notif := &model.Notification{
 			UserID:  id,
@@ -570,7 +578,10 @@ func (s *NotificationService) NotifyAdmins(ctx context.Context, notifType, title
 				"type": notifType,
 			},
 		}
-		_ = s.notifRepo.Create(ctx, notif)
+		if err := s.notifRepo.Create(ctx, notif); err != nil {
+			deliveryErrors = append(deliveryErrors, err)
+			continue
+		}
 
 		if s.queue != nil {
 			now := time.Now()
@@ -587,10 +598,11 @@ func (s *NotificationService) NotifyAdmins(ctx context.Context, notifType, title
 					"metadata": map[string]any{"path": actionPath},
 				},
 			}
-			_ = s.queue.Enqueue(ctx, inAppJob)
+			if err := s.queue.Enqueue(ctx, inAppJob); err != nil {
+				deliveryErrors = append(deliveryErrors, err)
+			}
 		}
 	}
 
-	return nil
+	return errors.Join(deliveryErrors...)
 }
-

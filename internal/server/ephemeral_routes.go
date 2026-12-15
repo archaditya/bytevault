@@ -1,12 +1,12 @@
 package server
 
 import (
-	"github.com/labstack/echo/v4"
 	"github.com/archaditya/bytevault/internal/handler"
 	appMiddleware "github.com/archaditya/bytevault/internal/middleware"
+	"github.com/labstack/echo/v4"
 )
 
-func (s *Server) registerEphemeralRoutes(v1 *echo.Group, protected *echo.Group, eh *handler.EphemeralHandler) {
+func (s *Server) registerEphemeralRoutes(v1 *echo.Group, protected *echo.Group, eh *handler.EphemeralHandler, metadataLimit echo.MiddlewareFunc) {
 	ephemeral := v1.Group("/ephemeral")
 	ephemeral.GET("/config", eh.GetConfig)
 	ephemeral.POST("/upload-session", eh.CreateUploadSession)
@@ -16,7 +16,7 @@ func (s *Server) registerEphemeralRoutes(v1 *echo.Group, protected *echo.Group, 
 	ephemeral.POST("/abort-multipart/:token", eh.AbortMultipartSession)
 	ephemeral.POST("/progress/:token", eh.UpdateProgress)
 	ephemeral.PATCH("/description/:token", eh.UpdateDescription)
-	ephemeral.GET("/metadata/:token", eh.GetMetadata)
+	ephemeral.GET("/metadata/:token", eh.GetMetadata, metadataLimit)
 	ephemeral.POST("/download/:token", eh.Download)
 
 	// Admin telemetry section & live rules control (Requires admin permission)
