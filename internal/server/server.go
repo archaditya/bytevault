@@ -12,6 +12,7 @@ import (
 
 	"github.com/archaditya/bytevault/internal/config"
 	"github.com/archaditya/bytevault/internal/logger"
+	appMiddleware "github.com/archaditya/bytevault/internal/middleware"
 	"github.com/archaditya/bytevault/internal/monitoring"
 )
 
@@ -28,19 +29,24 @@ func New(cfg *config.Config, db *pgxpool.Pool) *Server {
 	e := echo.New()
 	e.HideBanner = true
 
-	// Secure IP Extraction: prioritize CF-Connecting-IP (Cloudflare) or direct connection to prevent XFF spoofing
-	e.IPExtractor = func(req *http.Request) string {
-		if cfIP := req.Header.Get("CF-Connecting-IP"); cfIP != "" {
-			return strings.TrimSpace(cfIP)
-		}
-		return echo.ExtractIPDirect()(req)
+	extractor, err := appMiddleware.NewClientIPExtractor(cfg.Server.TrustedProxyCIDRs, cfg.Server.ClientIPHeader)
+	if err != nil {
+		logger.Log.Fatal().Err(err).Msg("Invalid client IP configuration")
+	}
+	extractor, err = appMiddleware.WithFrontendClientIP(extractor, cfg.Server.FrontendProxySecret)
+	if err != nil {
+		logger.Log.Fatal().Err(err).Msg("Invalid frontend proxy configuration")
+	}
+	e.IPExtractor = extractor
+	if cfg.Server.TrustedProxyCIDRs == "" {
+		logger.Log.Warn().Msg("No trusted proxy CIDRs configured; requests without authenticated frontend IPs use direct peers")
 	}
 
 	// Middleware = functions that run BEFORE handler
-	// Request → RateLimit → Recover → CORS → RequestID → Handler → Response
+	// Request → RequestID → RequestLogger → RateLimit → Recover → CORS → Handler
 
-	// Rate Limiting: 20 requests per second per IP
-	e.Use(middleware.RateLimiter(middleware.NewRateLimiterMemoryStore(rate.Limit(20))))
+	// IDs and logging must wrap the limiter so rejected requests are observable.
+	e.Use(middleware.RequestID())
 
 	e.Use(middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
 		Skipper: func(c echo.Context) bool {
@@ -52,6 +58,7 @@ func New(cfg *config.Config, db *pgxpool.Pool) *Server {
 		LogLatency:  true,
 		LogError:    true,
 		LogRemoteIP: true,
+		HandleError: true,
 		LogValuesFunc: func(c echo.Context, v middleware.RequestLoggerValues) error {
 			monitoring.GlobalTelemetry.Record(c.Path(), v.Status, v.Latency)
 
@@ -80,9 +87,20 @@ func New(cfg *config.Config, db *pgxpool.Pool) *Server {
 				Str("method", v.Method).
 				Str("uri", loggedURI).
 				Str("ip", v.RemoteIP).
+				Str("peer_ip", echo.ExtractIPDirect()(c.Request())).
+				Str("request_id", c.Response().Header().Get(echo.HeaderXRequestID)).
+				Str("user_agent", c.Request().UserAgent()).
+				Str("route", c.Path()).
 				Str("latency", v.Latency.String()).
 				Msg("request")
 			return nil
+		},
+	}))
+	e.Use(middleware.RateLimiterWithConfig(middleware.RateLimiterConfig{
+		Store: middleware.NewRateLimiterMemoryStore(rate.Limit(20)),
+		DenyHandler: func(c echo.Context, identifier string, err error) error {
+			c.Response().Header().Set("Retry-After", "1")
+			return echo.NewHTTPError(http.StatusTooManyRequests, "rate limit exceeded")
 		},
 	}))
 
@@ -117,8 +135,6 @@ func New(cfg *config.Config, db *pgxpool.Pool) *Server {
 		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Requested-With"},
 		AllowCredentials: true,
 	}))
-
-	e.Use(middleware.RequestID()) // Adds unique ID to each request
 
 	s := &Server{
 		echo:   e,

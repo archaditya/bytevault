@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"fmt"
 	"github.com/archaditya/bytevault/internal/handler"
 	"github.com/archaditya/bytevault/internal/logger"
 	appMiddleware "github.com/archaditya/bytevault/internal/middleware"
@@ -192,7 +194,11 @@ func (s *Server) registerRoutes() {
 	v1.POST("/report/abuse", moderationHandler.SubmitAbuseReport)
 	s.registerFileRoutes(v1, fileHandler, authMiddleware, optionalAuthMiddleware, userRepo)
 	s.registerShareRoutes(protected, shareHandler, userRepo)
-	s.registerEphemeralRoutes(v1, protected, ephemeralHandler)
+	metadataLimit := appMiddleware.EphemeralMetadataLimit(func(ctx context.Context, ip, shareRef string) error {
+		return notifService.NotifyAdmins(ctx, "security_alert", "Instant-share traffic limited",
+			fmt.Sprintf("Sustained metadata requests from %s were blocked (share reference %s). Review server logs.", ip, shareRef), "/admin/logs")
+	})
+	s.registerEphemeralRoutes(v1, protected, ephemeralHandler, metadataLimit)
 	s.registerModerationUserRoutes(protected, moderationHandler)
 	s.registerSubscriptionRoutes(v1, protected, subHandler, pkgHandler, webhookHandler)
 	s.registerUploadInviteRoutes(v1, protected, uploadInviteHandler, userRepo)
