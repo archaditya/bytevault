@@ -581,7 +581,8 @@ func (w *MediaWorker) processPDF(ctx context.Context, file *model.File) ([]byte,
 	}
 	// PDF cross-reference tables and trailers can be at the end of the file.
 	// Unlike fast-start video, a truncated prefix is not a complete PDF input.
-	_, copyErr := io.Copy(outFile, stream)
+	prefix := &boundedBuffer{limit: 1024}
+	inputBytes, copyErr := io.Copy(outFile, io.TeeReader(stream, prefix))
 	closeErr := outFile.Close()
 	if copyErr != nil {
 		return nil, fmt.Errorf("copy PDF input: %w", copyErr)
@@ -605,9 +606,18 @@ func (w *MediaWorker) processPDF(ctx context.Context, file *model.File) ([]byte,
 		tmpInput,
 		tmpOutPrefix,
 	)
+	stderr := &boundedBuffer{limit: 4096}
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
-		logger.Log.Warn().Err(err).Str("file_id", file.ID).Msg("pdftoppm rendering failed. Using fallback poster.")
+		logger.Log.Warn().Err(err).Str("file_id", file.ID).
+			Str("storage_provider", file.StorageProvider).
+			Int64("input_bytes", inputBytes).Int64("declared_bytes", file.FileSize).
+			Bool("pdf_header_present", bytes.Contains(prefix.data, []byte("%PDF-"))).
+			Bool("timed_out", timeoutCtx.Err() == context.DeadlineExceeded).
+			Bool("stderr_truncated", stderr.truncated).
+			Str("renderer_stderr", strings.ToValidUTF8(string(stderr.data), "?")).
+			Msg("pdftoppm rendering failed. Using fallback poster.")
 		return generateDocumentPoster(".pdf"), nil
 	}
 
@@ -623,6 +633,8 @@ func (w *MediaWorker) processPDF(ctx context.Context, file *model.File) ([]byte,
 		logger.Log.Warn().Err(err).Str("file_id", file.ID).Msg("PDF renderer produced an invalid JPEG. Using fallback poster.")
 		return generateDocumentPoster(".pdf"), nil
 	}
+	logger.Log.Info().Str("file_id", file.ID).Int64("input_bytes", inputBytes).
+		Int("thumbnail_bytes", len(data)).Msg("PDF first-page thumbnail rendered successfully")
 	return data, nil
 }
 
